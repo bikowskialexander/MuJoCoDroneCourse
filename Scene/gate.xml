@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="gate">
+    <compiler angle="radian" meshdir="Meshes/" texturedir="assets/textures/" />
+
+    <asset>
+        <material name="green_gate_mat" rgba="0.1 0.85 0.2 0.8" />
+        <mesh name="gate_ring" file="Circle.stl" scale="0.05 0.05 0.03" />
+    </asset>
+
+    <worldbody>
+        <geom name="gate" 
+        pos="0 -4.5 4.5" 
+        quat="0.707107 0 0.707107 0" 
+        type="mesh"
+        material="green_gate_mat"
+        mesh="gate_ring" 
+        contype="0" 
+        conaffinity = "0" />
+    </worldbody>
+
+</mujoco>

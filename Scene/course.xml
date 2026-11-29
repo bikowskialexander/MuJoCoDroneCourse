@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="drone_course">
+  <!--robola compile-->
+  <compiler angle="radian" meshdir="Meshes/" texturedir="assets/textures/" />
+
+  <asset>
+    <material name="floor_mat" rgba="0.25 0.25 0.25 1" />
+    <material name="landing_pad_mat" rgba="0.25 0.50 0.25 1" />
+    <mesh name="landing_pad" file="Landingplace-H.stl" scale="0.01 0.01 0.01" />
+  </asset>
+
+  <worldbody>
+    <!-- Landing Pad -->
+    <geom name="landing_pad" pos="2.5 -2 0" quat="1 0 0 0" type="mesh" material="landing_pad_mat" mesh="landing_pad" />
+  </worldbody>
+</mujoco>
+
