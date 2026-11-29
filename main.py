@@ -6,8 +6,11 @@ import time
 import mujoco_menagerie
 import random
 import math 
+import cv2 as cv
 
 from PID import PID, PI_D
+
+from Helpers import ControllerSAC, Hyperparameters
 
 # Constants
 COURSE_PATH = "Scene/course.xml"
@@ -224,6 +227,18 @@ def get_deterministic_target(gates, pid_controllers, model, data):
             target = LANDING_PAD_POSITION
     return target
 
+def training_setup():
+    hyperparameters = Hyperparameters.HyperparameterData()
+    hyperparameters.neurons = [1, 1, 1, 4]
+    policy = ControllerSAC.PolicySAC(hyperparameters)
+
+    return hyperparameters, policy 
+
+def get_camera_image(model, data):
+    renderer = mujoco.Renderer(model)
+    renderer.update_scene(data, camera="camera/front_cam")
+    return renderer.render()
+
 def main():
 
     # Gate Positions
@@ -240,11 +255,14 @@ def main():
         [18, 6, 10],
         [16, 2, 10],
         [10, 0, 10],
-        [8, 0, 8],
+        [8, 0, 8]
     ]
 
     # Load Model
     drone_spec = mujoco_menagerie.get('skydio_x2').spec()
+
+    # Load Camera
+    camera_spec = mujoco.MjSpec.from_file("Scene/camera.xml")
 
     # Load gates 
     gates = []
@@ -258,8 +276,9 @@ def main():
     # Course
     spawn_frame = course_spec.worldbody.add_frame(pos=[0, 0, 0])
 
-    # Attach drone
+    # Attach drone and camera
     course_spec.attach(drone_spec, prefix="drone/", frame=spawn_frame)
+    course_spec.attach(camera_spec, prefix="camera/", frame=spawn_frame)
 
     # Attach gate
     counter = 0
@@ -283,6 +302,11 @@ def main():
 
     # Set Up Helper PID
     pid_controllers = PID_Controllers()
+
+    training_setup()
+
+    fourcc = cv.VideoWriter_fourcc(*'mp4v')
+    out = cv.VideoWriter('recording.mp4', fourcc, 24, (240, 320))
 
     # Main Loop init
     with mujoco.viewer.launch_passive(model, data) as viewer:
@@ -315,6 +339,8 @@ def main():
                     engine_off = True 
 
             # Calculate Target
+            image = get_camera_image(model, data)
+            out.write(image)
             target = get_deterministic_target(gates, pid_controllers, model, data)
 
             # Used PID to get to target
@@ -341,6 +367,7 @@ def main():
             sleep_time = model.opt.timestep - elapsed
             if sleep_time > 0:
                 time.sleep(sleep_time)
+    out.release()
 
 
 if __name__ == "__main__":
