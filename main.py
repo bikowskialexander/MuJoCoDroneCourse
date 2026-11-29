@@ -23,7 +23,7 @@ YAW_TO_THRUST_RATIO = 0.0201
 DRONE_MIN_THROTTLE = 0.0
 DRONE_MAX_THROTTLE = 12.0
 DRONE_MASS = 1.325
-DRONE_RADIUS = 0.25
+DRONE_RADIUS = 0.50
 
 # For Gates
 GATE_OFFSET = np.array([0, 0, 0])
@@ -31,7 +31,7 @@ GATE_CENTER_OFFSET = np.array([0, 0.0, 0])
 
 # For landing pad 
 LANDING_PAD_POSITION = np.array([5.0, 0, 0])
-LANDING_PAD_LANDING_OFFSET = 1.5 
+LANDING_PAD_LANDING_OFFSET = 1.0 
 LANDING_PAD_HEIGHT_LANDING_OFFSET = 0.1
 
 
@@ -42,8 +42,8 @@ class PID_Controllers:
 
         # Used for target velocity 
         self.outer_pids = {
-            "x":PID(0.30, K_I, 0.75, min_value=-0.4, max_value=0.4),
-            "y":PID(0.30, K_I, 0.75, min_value=-0.4, max_value=0.4),
+            "x":PID(0.6, 0.0, 1.25, min_value=-0.3, max_value=0.3),
+            "y":PID(0.6, 0.0, 1.25, min_value=-0.3, max_value=0.3),
             "z":PID(6.0, 0.5, 5.0)
         }
 
@@ -53,6 +53,12 @@ class PID_Controllers:
             "pitch":PI_D(K_P, 0.0, K_D),
             "yaw":PI_D(0.8, 0.0, 0.20)
         }
+
+        # Yaw
+        self.target_yaw = 0.0
+
+        # Tracker 
+        self.counter = 0
 
     # Used for hovering when already level only
     def pid_to_setheight(self, current):
@@ -92,7 +98,7 @@ class PID_Controllers:
     def do_outer_pids(self, model, data, target):
 
         # Get dt
-        dt = model.opt.timestep
+        dt = 2*model.opt.timestep
 
         # Get Position
         position = self._get_imu_positions(model, data)
@@ -102,9 +108,15 @@ class PID_Controllers:
         self.outer_pids['y'].setpoint = target[1]
         self.outer_pids['z'].setpoint = target[2]
 
+        # Get Orientations
+        yaw = self._get_imu_orientations(model, data)[2]
+        global_x = self.outer_pids['x'](position[0], dt=dt)
+        global_y = self.outer_pids['y'](position[1], dt=dt)
+        c, s = np.cos(yaw), np.sin(yaw)
+
         # Calculate targets for inner PIDs
-        self.target_pitch = self.outer_pids['x'](position[0], dt=dt)
-        self.target_roll = -self.outer_pids['y'](position[1], dt=dt)
+        self.target_pitch = c*global_x + s*global_y
+        self.target_roll = s*global_x - c*global_y
         self.target_thrust = DRONE_MASS*GRAVITY + self.outer_pids['z'](position[2], dt=dt)
 
     def _get_imu_orientation_velocity(self, model, data):
@@ -127,7 +139,7 @@ class PID_Controllers:
         
         # Set yaw target to zero 
         # Can be changed if the agent needs to turn the camera
-        self.inner_pids['yaw'].setpoint = 0.0
+        self.inner_pids['yaw'].setpoint = self.target_yaw 
 
         # Change D term for pitch and roll 
         x_angular_velocity, y_angular_velocity, z_angular_velocity = self._get_imu_orientation_velocity(model, data)
@@ -156,6 +168,14 @@ class PID_Controllers:
         thrust_vector = np.clip(thrust_vector, DRONE_MIN_THROTTLE, DRONE_MAX_THROTTLE)
 
         return thrust_vector
+    
+    def do_thrust_process(self, model, data, target):
+        if self.counter % 2 == 0:
+            self.do_outer_pids(model, data, target)
+        self.do_inner_pids(model, data)
+        thrusts = self.get_thrusts()
+        self.counter += 1 
+        return thrusts
         
 # Loads the gate spec and position
 def load_gate_model(gate_pos):
@@ -171,7 +191,7 @@ def check_first_gate_crossing(first_gate_position, position):
         return True
     return False 
 
-# Hide the gate by setting the alpha to zero
+# Hide the gate by setting the alpha to zerocounter
 def remove_gate_from_course(gate_prefix, model):
     geom = model.geom(gate_prefix + 'gate')
     geom.rgba[3] = 0.0 
@@ -193,6 +213,16 @@ def if_at_landing_pad(model, data, pid_controller):
         if math.fabs(drone_position[2] - LANDING_PAD_POSITION[2]) < LANDING_PAD_HEIGHT_LANDING_OFFSET:
             return True 
     return False
+
+def get_deterministic_target(gates, pid_controllers, model, data):
+    target = [4.5, 0, LANDING_PAD_LANDING_OFFSET]
+    if len(gates) > 0:
+        target = gates[0][1] - GATE_OFFSET - GATE_CENTER_OFFSET
+    else:
+        distance = np.linalg.norm(pid_controllers._get_imu_positions(model, data) - LANDING_PAD_POSITION)
+        if distance < LANDING_PAD_LANDING_OFFSET:
+            target = LANDING_PAD_POSITION
+    return target
 
 def main():
 
@@ -284,16 +314,11 @@ def main():
                 if if_at_landing_pad(model, data, pid_controllers):
                     engine_off = True 
 
-
             # Calculate Target
-            target = [0, 0, 0.50]
-            if len(gates) > 0:
-                target = gates[0][1] - GATE_OFFSET - GATE_CENTER_OFFSET
+            target = get_deterministic_target(gates, pid_controllers, model, data)
 
             # Used PID to get to target
-            pid_controllers.do_outer_pids(model, data, target)
-            pid_controllers.do_inner_pids(model, data)
-            thrusts = pid_controllers.get_thrusts()
+            thrusts = pid_controllers.do_thrust_process(model, data, target)
 
             # Set data to control
             # If engines should be off 
